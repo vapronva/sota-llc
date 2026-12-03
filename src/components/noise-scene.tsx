@@ -7,6 +7,7 @@ import {
   useCallback,
   useEffect,
   useEffectEvent,
+  useLayoutEffect,
   useMemo,
   useRef,
 } from "react";
@@ -66,12 +67,12 @@ const FRAGMENT_SHADER = `
   }
   void main() {
     vec2 uv = vUv;
-    vec3 current = processImage(uTexture, uv, uZoom, uTextureAspect);
-    vec3 next = processImage(uNextTexture, uv, uNextZoom, uNextTextureAspect);
-    float fadeOut = smoothstep(0.0, 0.5, uTransition);
-    float fadeIn = smoothstep(0.5, 1.0, uTransition);
-    vec3 darkBg = mix(current, vec3(0.0), fadeOut);
-    darkBg = mix(darkBg, next, fadeIn);
+    vec3 darkBg;
+    if (uTransition < 0.5) {
+      darkBg = processImage(uTexture, uv, uZoom, uTextureAspect) * (1.0 - smoothstep(0.0, 0.5, uTransition));
+    } else {
+      darkBg = processImage(uNextTexture, uv, uNextZoom, uNextTextureAspect) * smoothstep(0.5, 1.0, uTransition);
+    }
     float strength = 16.0;
     float x = (uv.x + 4.0) * (uv.y + 4.0) * (uTime * 10.0 + 500.0);
     float grain = (mod((mod(x, 13.0) + 1.0) * (mod(x, 123.0) + 1.0), 0.01) - 0.005) * strength;
@@ -157,8 +158,9 @@ function advanceCrossfade({
   transitionS: number;
   zoomPerS: number;
 }) {
-  crossfade.zoom = approachMaxZoom(crossfade.zoom, deltaS * zoomPerS);
-  crossfade.nextZoom = approachMaxZoom(crossfade.nextZoom, deltaS * zoomPerS);
+  const zoomStep = Math.min(deltaS, MAX_FRAME_DELTA_S) * zoomPerS;
+  crossfade.zoom = approachMaxZoom(crossfade.zoom, zoomStep);
+  crossfade.nextZoom = approachMaxZoom(crossfade.nextZoom, zoomStep);
   if (crossfade.progress !== null) {
     crossfade.progress =
       transitionS === 0
@@ -265,23 +267,28 @@ function NoisePlane({
     nextZoom: BASE_ZOOM,
   });
   const mouseTarget = useMemo(() => new Vector2(0.5, 0.5), []);
+  const imageChangedAtMsRef = useRef(0);
+  useLayoutEffect(() => {
+    imageChangedAtMsRef.current = performance.now();
+  }, [currentImage]);
   useEffect(() => {
     invalidate();
   }, [currentImage, isReducedMotion, invalidate]);
-  useFrame((state, frameDeltaS) => {
+  useFrame((state, deltaS) => {
     const material = materialRef.current;
     if (!material) return;
     const uniforms = material.uniforms as ShaderUniforms;
     const crossfade = crossfadeRef.current;
-    const deltaS = Math.min(frameDeltaS, MAX_FRAME_DELTA_S);
     const target = getTexture(currentImage);
     if (uniforms.uNextTexture.value !== target) {
       startCrossfade(uniforms, crossfade, target);
     }
+    const sinceImageChangeS =
+      (performance.now() - imageChangedAtMsRef.current) / 1000;
     advanceCrossfade({
       uniforms,
       crossfade,
-      deltaS,
+      deltaS: Math.min(deltaS, sinceImageChangeS),
       transitionS: isReducedMotion ? 0 : transitionDurationMs / 1000,
       zoomPerS: isReducedMotion ? 0 : ZOOM_TRAVEL / (slideDurationMs / 1000),
     });

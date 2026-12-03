@@ -11,6 +11,7 @@ import {
   useState,
   useSyncExternalStore,
 } from "react";
+import { preload } from "react-dom";
 
 import slides from "~/data/slides.json";
 import { useDeviceOrientation } from "~/hooks/use-device-orientation";
@@ -23,6 +24,7 @@ const NoiseScene = dynamic(
 const SLIDE_DURATION_MS = 7_500;
 const TRANSITION_DURATION_MS = 3_500;
 const FIRST_SLIDE_GRACE_MS = 3_000;
+const [firstSlide] = slides;
 
 type SlideImage =
   | { kind: "pending" }
@@ -111,11 +113,9 @@ function listSlidesToLoad({
   isFirstSlideOverdue: boolean;
   isReducedMotion: boolean;
 }) {
-  if (isReducedMotion) {
-    const index = images.findIndex((image) => image.kind !== "failed");
-    return index === -1 ? [] : [index];
-  }
   if (images[0]?.kind === "pending" && !isFirstSlideOverdue) return [0];
+  if (isReducedMotion && images.some((image) => image.kind === "loaded"))
+    return [];
   return images.map((_, index) => index);
 }
 
@@ -216,6 +216,9 @@ function useSlideLoading({
 }
 
 export default function HomeClient({ currentYear }: { currentYear: number }) {
+  if (firstSlide) {
+    preload(firstSlide.url, { as: "image", crossOrigin: "anonymous" });
+  }
   const [state, dispatch] = useReducer(slideshowReducer, initialState);
   const { images, currentIndex, creditIndex, isFirstSlideOverdue } = state;
   const isReducedMotion = useIsReducedMotion();

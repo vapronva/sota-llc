@@ -10,9 +10,16 @@ export default function GlobalError({
   error,
   retry,
 }: {
-  error: Error & { digest?: string };
+  error: unknown;
   retry: () => void;
 }) {
+  const digest =
+    error &&
+    typeof error === "object" &&
+    "digest" in error &&
+    typeof error.digest === "string"
+      ? error.digest
+      : undefined;
   useEffect(() => {
     Sentry.captureException(error);
   }, [error]);
@@ -33,8 +40,8 @@ export default function GlobalError({
             <p className="text-white/80">
               Мы уже получили отчёт об ошибке... Вроде...
             </p>
-            {error.digest ? (
-              <p className="text-sm text-white/70">ID ошибки: {error.digest}</p>
+            {digest ? (
+              <p className="text-sm text-white/70">ID ошибки: {digest}</p>
             ) : null}
             <div>
               <button

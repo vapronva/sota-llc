@@ -1,12 +1,8 @@
 import type { Metadata, Viewport } from "next";
 import type { ReactNode } from "react";
-import { preload } from "react-dom";
 
-import slides from "~/data/slides.json";
 import { jetBrainsMono } from "~/styles/font";
 import "~/styles/globals.css";
-
-const [firstSlide] = slides;
 
 export const metadata: Metadata = {
   metadataBase: new URL("https://sota.llc"),
@@ -40,9 +36,6 @@ export default function RootLayout({
 }: Readonly<{
   children: ReactNode;
 }>) {
-  if (firstSlide) {
-    preload(firstSlide.url, { as: "image", crossOrigin: "anonymous" });
-  }
   return (
     <html lang="ru">
       <body className={`${jetBrainsMono.variable} font-mono antialiased`}>
