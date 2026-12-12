@@ -6,34 +6,36 @@
 
 @theme {
   --color-background: #0a0a0a;
-  --animate-fade-in: fade-in 1s ease-out;
-
-  @keyframes fade-in {
-    from {
-      opacity: 0;
-    }
-  }
 }
 
 @layer base {
   html {
     color-scheme: dark;
   }
-  html,
-  body {
-    height: 100%;
-    overscroll-behavior: none;
+  @media (pointer: fine) {
+    html {
+      overscroll-behavior: none;
+    }
   }
   body {
-    @apply bg-background;
+    @apply bg-background wrap-anywhere;
+  }
+  :focus-visible {
+    outline: 2px solid currentColor;
+    outline-offset: 2px;
   }
 }
 
+@utility recovery-action {
+  @apply inline-block min-h-11 max-w-full cursor-pointer rounded-lg border border-white/50 bg-white/8 px-4 py-2.5 text-white hover:bg-white/15 focus-visible:bg-white/15 active:bg-white/25;
+}
+
 @utility p-safe-* {
-  padding-top: max(--spacing(--value(integer)), env(safe-area-inset-top));
-  padding-right: max(--spacing(--value(integer)), env(safe-area-inset-right));
-  padding-bottom: max(--spacing(--value(integer)), env(safe-area-inset-bottom));
-  padding-left: max(--spacing(--value(integer)), env(safe-area-inset-left));
+  --gutter: min(--spacing(--value(integer)), 5vw);
+  padding-top: max(var(--gutter), env(safe-area-inset-top));
+  padding-right: max(var(--gutter), env(safe-area-inset-right));
+  padding-bottom: max(var(--gutter), env(safe-area-inset-bottom));
+  padding-left: max(var(--gutter), env(safe-area-inset-left));
 }
 
 @utility grain-overlay {

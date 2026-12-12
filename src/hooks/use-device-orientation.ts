@@ -11,16 +11,29 @@ type PermissionedOrientationEvent = typeof DeviceOrientationEvent & {
   requestPermission?: () => Promise<"granted" | "denied">;
 };
 
-const MAX_TILT_DEG = 45;
-const NEUTRAL_PITCH_DEG = 45;
+const RAD_PER_DEG = Math.PI / 180;
+const MAX_TILT = Math.PI / 4;
+const NEUTRAL_PITCH = Math.PI / 4;
 
 const clampUnit = (value: number) => Math.max(-1, Math.min(1, value));
 
-function toScreenTilt(beta: number, gamma: number, screenAngleDeg: number) {
-  if (screenAngleDeg === 90) return { x: beta, y: -gamma };
-  if (screenAngleDeg === 180) return { x: -gamma, y: -beta };
-  if (screenAngleDeg === 270) return { x: -beta, y: gamma };
-  return { x: gamma, y: beta };
+function toScreenTilt(
+  betaDeg: number,
+  gammaDeg: number,
+  screenAngleDeg: number,
+) {
+  const beta = betaDeg * RAD_PER_DEG;
+  const gamma = gammaDeg * RAD_PER_DEG;
+  const angle = screenAngleDeg * RAD_PER_DEG;
+  const right = Math.cos(beta) * Math.sin(gamma);
+  const top = Math.sin(beta);
+  const x = right * Math.cos(angle) + top * Math.sin(angle);
+  const y = top * Math.cos(angle) - right * Math.sin(angle);
+  const z = Math.cos(beta) * Math.cos(gamma);
+  return {
+    x: clampUnit(Math.asin(clampUnit(x)) / MAX_TILT),
+    y: clampUnit((Math.atan2(y, z) - NEUTRAL_PITCH) / MAX_TILT),
+  };
 }
 
 function isTouchOnlyDevice() {
@@ -35,17 +48,19 @@ export function useDeviceOrientation(isEnabled: boolean) {
     let isActive = true;
     const handleOrientation = ({ beta, gamma }: DeviceOrientationEvent) => {
       if (beta === null || gamma === null) return;
-      const tilt = toScreenTilt(beta, gamma, screen.orientation?.angle ?? 0);
-      tiltRef.current = {
-        x: clampUnit(tilt.x / MAX_TILT_DEG),
-        y: clampUnit((tilt.y - NEUTRAL_PITCH_DEG) / MAX_TILT_DEG),
-      };
+      tiltRef.current = toScreenTilt(
+        beta,
+        gamma,
+        screen.orientation?.angle ?? 0,
+      );
     };
     const listenToOrientation = () =>
       window.addEventListener("deviceorientation", handleOrientation);
     const orientationEvent: PermissionedOrientationEvent =
       DeviceOrientationEvent;
-    const handleTouchEnd = () => {
+    const handleBackgroundClick = ({ target }: MouseEvent) => {
+      if (!(target instanceof HTMLCanvasElement)) return;
+      window.removeEventListener("click", handleBackgroundClick);
       orientationEvent
         .requestPermission?.()
         .then((permission) => {
@@ -54,13 +69,13 @@ export function useDeviceOrientation(isEnabled: boolean) {
         .catch(() => undefined);
     };
     if (orientationEvent.requestPermission) {
-      window.addEventListener("touchend", handleTouchEnd, { once: true });
+      window.addEventListener("click", handleBackgroundClick);
     } else {
       listenToOrientation();
     }
     return () => {
       isActive = false;
-      window.removeEventListener("touchend", handleTouchEnd);
+      window.removeEventListener("click", handleBackgroundClick);
       window.removeEventListener("deviceorientation", handleOrientation);
       tiltRef.current = null;
     };

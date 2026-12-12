@@ -5,7 +5,6 @@ import dynamic from "next/dynamic";
 import {
   type ActionDispatch,
   useEffect,
-  useMemo,
   useReducer,
   useRef,
   useState,
@@ -13,8 +12,11 @@ import {
 } from "react";
 import { preload } from "react-dom";
 
+import type { LoadedSlide } from "~/components/noise-scene";
+import { copy } from "~/data/copy";
 import slides from "~/data/slides.json";
 import { useDeviceOrientation } from "~/hooks/use-device-orientation";
+import { useLanguage } from "~/hooks/use-language";
 
 const NoiseScene = dynamic(
   () => import("~/components/noise-scene").then((module) => module.NoiseScene),
@@ -28,29 +30,29 @@ const [firstSlide] = slides;
 
 type SlideImage =
   | { kind: "pending" }
-  | { kind: "loaded"; image: HTMLImageElement }
+  | { kind: "loaded"; slide: LoadedSlide }
   | { kind: "failed" };
 
 interface SlideshowState {
   images: SlideImage[];
   currentIndex: number | null;
-  creditIndex: number | null;
+  shownSlide: LoadedSlide | null;
   isFirstSlideOverdue: boolean;
   isWebglLost: boolean;
 }
 
 type SlideshowAction =
-  | { kind: "imageLoaded"; index: number; image: HTMLImageElement }
+  | { kind: "imageLoaded"; index: number; slide: LoadedSlide }
   | { kind: "imageFailed"; index: number }
   | { kind: "advanced" }
-  | { kind: "creditSettled" }
+  | { kind: "slideShown"; slide: LoadedSlide }
   | { kind: "firstSlideOverdue" }
   | { kind: "webglLost" };
 
 const initialState: SlideshowState = {
   images: slides.map(() => ({ kind: "pending" })),
   currentIndex: null,
-  creditIndex: null,
+  shownSlide: null,
   isFirstSlideOverdue: false,
   isWebglLost: false,
 };
@@ -72,19 +74,15 @@ function slideshowReducer(
   action: SlideshowAction,
 ): SlideshowState {
   switch (action.kind) {
-    case "imageLoaded": {
-      const images = replaceImage(state.images, action.index, {
-        kind: "loaded",
-        image: action.image,
-      });
-      if (state.currentIndex !== null) return { ...state, images };
+    case "imageLoaded":
       return {
         ...state,
-        images,
-        currentIndex: action.index,
-        creditIndex: action.index,
+        images: replaceImage(state.images, action.index, {
+          kind: "loaded",
+          slide: action.slide,
+        }),
+        currentIndex: state.currentIndex ?? action.index,
       };
-    }
     case "imageFailed":
       return {
         ...state,
@@ -95,35 +93,41 @@ function slideshowReducer(
       const nextIndex = findNextLoadedIndex(state.images, state.currentIndex);
       return nextIndex === null ? state : { ...state, currentIndex: nextIndex };
     }
-    case "creditSettled":
-      return { ...state, creditIndex: state.currentIndex };
+    case "slideShown":
+      return { ...state, shownSlide: action.slide };
     case "firstSlideOverdue":
       return { ...state, isFirstSlideOverdue: true };
     case "webglLost":
-      return { ...state, isWebglLost: true };
+      return { ...state, shownSlide: null, isWebglLost: true };
   }
 }
 
-function listSlidesToLoad({
-  images,
-  isFirstSlideOverdue,
-  isReducedMotion,
-}: {
-  images: SlideImage[];
-  isFirstSlideOverdue: boolean;
-  isReducedMotion: boolean;
-}) {
-  if (images[0]?.kind === "pending" && !isFirstSlideOverdue) return [0];
-  if (isReducedMotion && images.some((image) => image.kind === "loaded"))
-    return [];
-  return images.map((_, index) => index);
-}
-
-function loadSlideImage(url: string) {
+async function loadSlideImage(url: string) {
   const image = new Image();
   image.crossOrigin = "anonymous";
   image.src = url;
-  return image.decode().then(() => image);
+  await image.decode();
+  const canRotate = window.matchMedia("(pointer: coarse)").matches;
+  const width = Math.max(
+    window.innerWidth,
+    screen.width,
+    canRotate ? screen.height : 0,
+  );
+  const height = Math.max(
+    window.innerHeight,
+    screen.height,
+    canRotate ? screen.width : 0,
+  );
+  const scale = Math.min(
+    1,
+    Math.max(width / image.naturalWidth, height / image.naturalHeight),
+  );
+  return createImageBitmap(image, {
+    imageOrientation: "flipY",
+    resizeQuality: "high",
+    resizeWidth: Math.ceil(image.naturalWidth * scale),
+    resizeHeight: Math.ceil(image.naturalHeight * scale),
+  });
 }
 
 let reducedMotionQuery: MediaQueryList | undefined;
@@ -144,6 +148,11 @@ function useIsReducedMotion() {
     () => getReducedMotionQuery().matches,
     () => false,
   );
+}
+
+function subscribeVisibility(onChange: () => void) {
+  document.addEventListener("visibilitychange", onChange);
+  return () => document.removeEventListener("visibilitychange", onChange);
 }
 
 let webglSupportCache: boolean | undefined;
@@ -184,27 +193,31 @@ function useSlideLoading({
   const requestedSlidesRef = useRef(new Set<number>());
   useEffect(() => {
     if (!isEnabled) return;
-    const indexesToLoad = listSlidesToLoad({
-      images,
-      isFirstSlideOverdue,
-      isReducedMotion,
-    });
+    const isLimitedToFirstSlide =
+      (images[0]?.kind === "pending" && !isFirstSlideOverdue) ||
+      (isReducedMotion && images.some((image) => image.kind === "loaded"));
     const requested = requestedSlidesRef.current;
-    slides.forEach(({ url }, index) => {
-      if (!indexesToLoad.includes(index) || requested.has(index)) return;
+    slides.forEach((slide, index) => {
+      if (requested.has(index) || (isLimitedToFirstSlide && index > 0)) return;
       requested.add(index);
-      loadSlideImage(url).then(
-        (image) => dispatch({ kind: "imageLoaded", index, image }),
+      loadSlideImage(slide.url).then(
+        (image) =>
+          dispatch({ kind: "imageLoaded", index, slide: { ...slide, image } }),
         () => {
           Sentry.captureMessage("Failed to load slide image", {
             level: "error",
-            extra: { url },
+            extra: { url: slide.url },
           });
           dispatch({ kind: "imageFailed", index });
         },
       );
     });
   }, [images, isFirstSlideOverdue, isReducedMotion, isEnabled, dispatch]);
+  useEffect(() => {
+    if (isEnabled) return;
+    for (const image of images)
+      if (image.kind === "loaded") image.slide.image.close();
+  }, [images, isEnabled]);
   useEffect(() => {
     if (!isEnabled) return;
     const timeout = setTimeout(
@@ -217,11 +230,21 @@ function useSlideLoading({
 
 export default function HomeClient({ currentYear }: { currentYear: number }) {
   if (firstSlide) {
-    preload(firstSlide.url, { as: "image", crossOrigin: "anonymous" });
+    preload(firstSlide.url, {
+      as: "image",
+      crossOrigin: "anonymous",
+      fetchPriority: "high",
+    });
   }
+  const language = useLanguage();
   const [state, dispatch] = useReducer(slideshowReducer, initialState);
-  const { images, currentIndex, creditIndex, isFirstSlideOverdue } = state;
+  const { images, currentIndex, shownSlide, isFirstSlideOverdue } = state;
   const isReducedMotion = useIsReducedMotion();
+  const isHidden = useSyncExternalStore(
+    subscribeVisibility,
+    () => document.hidden,
+    () => false,
+  );
   const webglSupport = useWebglSupport();
   const [isCreditHovered, setIsCreditHovered] = useState(false);
   const [isCreditFocused, setIsCreditFocused] = useState(false);
@@ -230,25 +253,15 @@ export default function HomeClient({ currentYear }: { currentYear: number }) {
     !state.isWebglLost &&
     images.some((image) => image.kind !== "failed");
   const isFallback = webglSupport !== null && !isSceneEnabled;
-  const tiltRef = useDeviceOrientation(isSceneEnabled && !isReducedMotion);
-  const loadedImages = useMemo(
-    () =>
-      images.flatMap((image) => (image.kind === "loaded" ? image.image : [])),
-    [images],
-  );
-  const currentSlide = currentIndex === null ? undefined : images[currentIndex];
-  const currentImage =
-    currentSlide?.kind === "loaded" ? currentSlide.image : undefined;
+  const tiltRef = useDeviceOrientation(shownSlide !== null && !isReducedMotion);
+  const current = currentIndex === null ? undefined : images[currentIndex];
+  const isPaused = isCreditHovered || isCreditFocused || isHidden;
   const canAdvance =
-    isSceneEnabled &&
+    shownSlide !== null &&
     !isReducedMotion &&
-    !isCreditHovered &&
-    !isCreditFocused &&
+    !isPaused &&
     currentIndex !== null &&
     findNextLoadedIndex(images, currentIndex) !== null;
-  const credit = slides[creditIndex ?? 0];
-  const isCreditVisible =
-    isSceneEnabled && creditIndex !== null && creditIndex === currentIndex;
   useSlideLoading({
     images,
     isFirstSlideOverdue,
@@ -264,64 +277,75 @@ export default function HomeClient({ currentYear }: { currentYear: number }) {
     );
     return () => clearTimeout(timeout);
   }, [canAdvance, currentIndex]);
-  useEffect(() => {
-    if (creditIndex === currentIndex) return;
-    const timeout = setTimeout(
-      () => dispatch({ kind: "creditSettled" }),
-      isReducedMotion ? 0 : TRANSITION_DURATION_MS / 2,
-    );
-    return () => clearTimeout(timeout);
-  }, [creditIndex, currentIndex, isReducedMotion]);
   return (
-    <main className="bg-background fixed inset-0 touch-pinch-zoom overflow-hidden">
-      <div aria-hidden="true" className="absolute inset-0">
-        {isFallback ? (
-          <div className="grain-overlay animate-fade-in absolute inset-0" />
-        ) : null}
+    <main>
+      <div aria-hidden="true" className="fixed inset-0">
+        {isFallback ? <div className="grain-overlay absolute inset-0" /> : null}
         {isSceneEnabled ? (
           <Sentry.ErrorBoundary onError={() => dispatch({ kind: "webglLost" })}>
             <NoiseScene
-              images={loadedImages}
-              currentImage={currentImage}
+              currentSlide={
+                current?.kind === "loaded" ? current.slide : undefined
+              }
+              isShown={shownSlide !== null}
+              onSlideShown={(slide) => dispatch({ kind: "slideShown", slide })}
               slideDurationMs={SLIDE_DURATION_MS}
               transitionDurationMs={TRANSITION_DURATION_MS}
               isReducedMotion={isReducedMotion}
+              isPaused={isPaused}
               tiltRef={tiltRef}
               onContextLost={() => dispatch({ kind: "webglLost" })}
             />
           </Sentry.ErrorBoundary>
         ) : null}
       </div>
-      <div className="p-safe-4 md:p-safe-6 lg:p-safe-8 animate-fade-in pointer-events-none absolute inset-0 z-10 flex flex-col justify-between">
+      <div className="p-safe-4 md:p-safe-6 lg:p-safe-8 pointer-events-none relative flex min-h-dvh flex-col justify-between gap-6">
         <div className="space-y-2">
-          <h1 className="text-5xl tracking-tighter text-white md:text-7xl lg:text-8xl">
+          <h1
+            translate="no"
+            className="text-5xl tracking-tighter text-white md:text-7xl lg:text-8xl"
+          >
             SOTA
           </h1>
-          <p className="max-w-md text-sm tracking-wide text-white/70 md:text-base lg:text-lg">
-            Мы SOTA… потому что мы SOTA.
+          <p className="grid max-w-md text-sm tracking-wide text-white/70 md:text-base lg:text-lg">
+            {Object.entries(copy).map(([locale, { tagline }]) => (
+              <span
+                key={locale}
+                lang={locale}
+                aria-hidden={locale !== language}
+                className="transition-[opacity,translate,visibility] delay-120 duration-280 ease-out [grid-area:1/1] aria-hidden:invisible aria-hidden:translate-y-[0.3em] aria-hidden:opacity-0 aria-hidden:delay-0 aria-hidden:duration-120 aria-hidden:ease-in first:aria-hidden:-translate-y-[0.3em] motion-reduce:transition-none"
+              >
+                {tagline}
+              </span>
+            ))}
           </p>
         </div>
-        <div className="flex flex-col items-start gap-1 md:flex-row md:items-end md:justify-between">
-          <span className="text-xs text-white/50">
-            sota.llc · {currentYear}
+        <footer className="flex min-h-17 flex-col items-start gap-1 text-xs text-white/75 md:min-h-0 md:flex-row md:items-end md:justify-between md:gap-6">
+          <span translate="no" className="shrink-0">
+            sota.llc <span className="text-white/60">/</span> {currentYear}
           </span>
-          {credit ? (
+          {shownSlide ? (
             <a
-              href={credit.creditLink}
+              href={shownSlide.creditLink}
               target="_blank"
               rel="noopener noreferrer"
-              lang="en"
-              onPointerEnter={() => setIsCreditHovered(true)}
+              onPointerEnter={(event) =>
+                setIsCreditHovered(event.pointerType !== "touch")
+              }
               onPointerLeave={() => setIsCreditHovered(false)}
-              onFocus={() => setIsCreditFocused(true)}
+              onPointerDown={() => setIsCreditFocused(false)}
+              onFocus={(event) =>
+                setIsCreditFocused(
+                  event.currentTarget.matches(":focus-visible"),
+                )
+              }
               onBlur={() => setIsCreditFocused(false)}
-              style={{ transitionDuration: `${TRANSITION_DURATION_MS / 2}ms` }}
-              className={`pointer-events-auto -m-2 transform-gpu p-2 text-[10px] text-white/50 transition-[opacity,visibility] backface-hidden hover:text-white/80 focus-visible:text-white/80 md:text-xs ${isCreditVisible ? "visible opacity-100" : "invisible opacity-0"}`}
+              className="pointer-events-auto -mb-[8px] inline-flex min-h-14 items-center py-3 text-balance underline decoration-white/50 underline-offset-3 hover:text-white focus-visible:text-white active:text-white md:-mb-3 md:min-h-11 md:items-end md:text-right"
             >
-              {credit.credit}
+              {shownSlide.credit[language]}
             </a>
           ) : null}
-        </div>
+        </footer>
       </div>
     </main>
   );

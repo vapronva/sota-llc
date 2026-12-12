@@ -1,22 +1,42 @@
 [
   {
     "url": "https://cdn.engineering/hidetohyde/pixiv/130823834_p1.jpg",
-    "credit": "Background art: \"Le soleil de ma vie\" by Hyde on Pixiv",
+    "focusX": 0.32,
+    "focusY": 0.34,
+    "credit": {
+      "en": "Background art: “Le soleil de ma vie” by Hyde on Pixiv",
+      "ru": "Иллюстрация «Le soleil de ma vie» от Hyde на Pixiv"
+    },
     "creditLink": "https://www.pixiv.net/en/artworks/130823834"
   },
   {
     "url": "https://cdn.engineering/sota-llc/barkiplier.jpg",
-    "credit": "Background Markiplier: Cream (dog) on Instagram",
+    "focusX": 0.56,
+    "focusY": 0.61,
+    "credit": {
+      "en": "Background Markiplier: Cream (dog) on Instagram",
+      "ru": "На фоне Маркиплаер (собака Cream из Instagram)"
+    },
     "creditLink": "https://www.instagram.com/p/DChUskEyZff"
   },
   {
     "url": "https://cdn.engineering/hidetohyde/pixiv/125578456_p0.jpg",
-    "credit": "Background art: \"\u300c\u306a\u3093\u3060\u30b8\u30ed\u30b8\u30ed\u898b\u3084\u304c\u3063\u3066\u300d\" by Hyde on Pixiv",
+    "focusX": 0.46,
+    "focusY": 0.4,
+    "credit": {
+      "en": "Background art: 「なんだジロジロ見やがって」 by Hyde on Pixiv",
+      "ru": "Иллюстрация 「なんだジロジロ見やがって」 от Hyde на Pixiv"
+    },
     "creditLink": "https://www.pixiv.net/en/artworks/125578456"
   },
   {
     "url": "https://cdn.engineering/hidetohyde/pixiv/116695137_p0.jpg",
-    "credit": "Background art: \"\u30b3\u30f3\" by Hyde on Pixiv",
+    "focusX": 0.59,
+    "focusY": 0.46,
+    "credit": {
+      "en": "Background art: “コン” by Hyde on Pixiv",
+      "ru": "Иллюстрация «コン» от Hyde на Pixiv"
+    },
     "creditLink": "https://www.pixiv.net/en/artworks/116695137"
   }
 ]

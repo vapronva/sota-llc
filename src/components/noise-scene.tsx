@@ -4,19 +4,19 @@ import { Canvas, useFrame, useThree } from "@react-three/fiber";
 import * as Sentry from "@sentry/nextjs";
 import {
   type RefObject,
-  useCallback,
   useEffect,
   useEffectEvent,
-  useLayoutEffect,
   useMemo,
   useRef,
 } from "react";
-import { type ShaderMaterial, Texture, Vector2 } from "three";
+import { MathUtils, type ShaderMaterial, Texture, Vector2 } from "three";
 
+import type slides from "~/data/slides.json";
 import type { TiltPosition } from "~/hooks/use-device-orientation";
 
 const CONTEXT_RESTORE_GRACE_MS = 5_000;
 const MAX_FRAME_DELTA_S = 0.1;
+const FRAME_INTERVAL_MS = 1000 / 30;
 
 const BASE_ZOOM = 1.04;
 const ZOOM_TRAVEL = 0.08;
@@ -27,181 +27,72 @@ const VERTEX_SHADER = `
   varying vec2 vUv;
   void main() {
     vUv = uv;
-    gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+    gl_Position = vec4(position, 1.0);
   }
 `;
 
 const FRAGMENT_SHADER = `
+  #include <common>
   uniform float uTime;
-  uniform vec2 uResolution;
   uniform sampler2D uTexture;
+  uniform float uScreenAspect;
   uniform float uTextureAspect;
-  uniform sampler2D uNextTexture;
-  uniform float uNextTextureAspect;
-  uniform float uTransition;
+  uniform vec2 uFocus;
+  uniform float uFade;
   uniform float uZoom;
-  uniform float uNextZoom;
   uniform vec2 uMouse;
   varying vec2 vUv;
-  vec3 processImage(sampler2D tex, vec2 uv, float zoom, float texAspect) {
-    float screenAspect = uResolution.x / uResolution.y;
-    vec2 scale = vec2(1.0);
-    if (screenAspect > texAspect) {
-      scale.y = texAspect / screenAspect;
-    } else {
-      scale.x = screenAspect / texAspect;
-    }
-    vec2 parallaxOffset = (uMouse - 0.5) * 0.035;
-    vec2 zoomedUv = (uv - 0.5) * scale / zoom + 0.5 + parallaxOffset;
-    float dist = length(uv - 0.5);
-    float aberration = dist * 0.002;
-    vec3 bgColor = vec3(
-      texture2D(tex, zoomedUv + vec2(aberration, 0.0)).r,
-      texture2D(tex, zoomedUv).g,
-      texture2D(tex, zoomedUv - vec2(aberration, 0.0)).b
-    );
-    vec3 darkBg = bgColor * 0.3;
-    darkBg = pow(darkBg, vec3(1.2));
-    darkBg = clamp(darkBg, 0.0, 0.3);
-    return darkBg;
-  }
   void main() {
-    vec2 uv = vUv;
-    vec3 darkBg;
-    if (uTransition < 0.5) {
-      darkBg = processImage(uTexture, uv, uZoom, uTextureAspect) * (1.0 - smoothstep(0.0, 0.5, uTransition));
-    } else {
-      darkBg = processImage(uNextTexture, uv, uNextZoom, uNextTextureAspect) * smoothstep(0.5, 1.0, uTransition);
-    }
-    float strength = 16.0;
-    float x = (uv.x + 4.0) * (uv.y + 4.0) * (uTime * 10.0 + 500.0);
-    float grain = (mod((mod(x, 13.0) + 1.0) * (mod(x, 123.0) + 1.0), 0.01) - 0.005) * strength;
-    vec3 finalColor = darkBg + vec3(grain);
+    vec2 scale = min(vec2(uScreenAspect / uTextureAspect, uTextureAspect / uScreenAspect), 1.0);
+    vec2 center = clamp(uFocus, scale * 0.5, 1.0 - scale * 0.5);
+    vec2 parallaxOffset = (uMouse - 0.5) * 0.035;
+    vec2 zoomedUv = ((vUv - 0.5) * scale + center - 0.5) / uZoom + 0.5 + parallaxOffset;
+    vec2 aberration = vec2(length(vUv - 0.5) * 0.002, 0.0);
+    vec3 color = vec3(
+      texture2D(uTexture, zoomedUv + aberration).r,
+      texture2D(uTexture, zoomedUv).g,
+      texture2D(uTexture, zoomedUv - aberration).b
+    );
+    color = pow(color * 0.3, vec3(1.2)) * smoothstep(0.0, 1.0, uFade);
+    color += (rand(vUv + uTime) - 0.5) * 0.16;
     vec2 vignetteUv = vUv * (1.0 - vUv);
-    float vignette = vignetteUv.x * vignetteUv.y * 15.0;
-    vignette = pow(vignette, 0.25);
-    finalColor *= vignette;
-    gl_FragColor = vec4(finalColor, 1.0);
+    color *= pow(vignetteUv.x * vignetteUv.y * 15.0, 0.25);
+    gl_FragColor = vec4(color, 1.0);
   }
 `;
 
-type ImageTexture = Texture<HTMLImageElement>;
+export type LoadedSlide = (typeof slides)[number] & { image: ImageBitmap };
 
 type ShaderUniforms = ReturnType<typeof createUniforms>;
-
-interface Crossfade {
-  progress: number | null;
-  zoom: number;
-  nextZoom: number;
-}
 
 function createUniforms() {
   return {
     uTime: { value: 0 },
-    uResolution: { value: new Vector2(1, 1) },
-    uTexture: { value: null as ImageTexture | null },
+    uTexture: { value: null as Texture<ImageBitmap> | null },
+    uScreenAspect: { value: 1 },
     uTextureAspect: { value: 1 },
-    uNextTexture: { value: null as ImageTexture | null },
-    uNextTextureAspect: { value: 1 },
-    uTransition: { value: 0 },
+    uFocus: { value: new Vector2(0.5, 0.5) },
+    uFade: { value: 1 },
     uZoom: { value: BASE_ZOOM },
-    uNextZoom: { value: BASE_ZOOM },
     uMouse: { value: new Vector2(0.5, 0.5) },
   };
 }
 
-function getImageAspect({ image }: ImageTexture) {
-  return image.naturalWidth / image.naturalHeight;
-}
-
-function showTexture(uniforms: ShaderUniforms, texture: ImageTexture) {
-  uniforms.uTexture.value = texture;
-  uniforms.uTextureAspect.value = getImageAspect(texture);
-}
-
-function showNextTexture(uniforms: ShaderUniforms, texture: ImageTexture) {
-  uniforms.uNextTexture.value = texture;
-  uniforms.uNextTextureAspect.value = getImageAspect(texture);
-}
-
-function startCrossfade(
+function showSlide(
   uniforms: ShaderUniforms,
-  crossfade: Crossfade,
-  target: ImageTexture,
+  { image, focusX, focusY }: LoadedSlide,
 ) {
-  const previousTarget = uniforms.uNextTexture.value;
-  showNextTexture(uniforms, target);
-  if (!previousTarget) {
-    showTexture(uniforms, target);
-    return;
-  }
-  showTexture(uniforms, previousTarget);
-  if (crossfade.progress !== null) crossfade.zoom = crossfade.nextZoom;
-  crossfade.nextZoom = BASE_ZOOM;
-  crossfade.progress = 0;
+  uniforms.uTexture.value?.dispose();
+  const texture = new Texture(image);
+  texture.needsUpdate = true;
+  uniforms.uTexture.value = texture;
+  uniforms.uTextureAspect.value = image.width / image.height;
+  uniforms.uFocus.value.set(focusX, 1 - focusY);
+  uniforms.uZoom.value = BASE_ZOOM;
 }
 
 function approachMaxZoom(zoom: number, linearStep: number) {
   return zoom + linearStep * Math.min(1, (MAX_ZOOM - zoom) / ZOOM_EASE_RANGE);
-}
-
-function advanceCrossfade({
-  uniforms,
-  crossfade,
-  deltaS,
-  transitionS,
-  zoomPerS,
-}: {
-  uniforms: ShaderUniforms;
-  crossfade: Crossfade;
-  deltaS: number;
-  transitionS: number;
-  zoomPerS: number;
-}) {
-  const zoomStep = Math.min(deltaS, MAX_FRAME_DELTA_S) * zoomPerS;
-  crossfade.zoom = approachMaxZoom(crossfade.zoom, zoomStep);
-  crossfade.nextZoom = approachMaxZoom(crossfade.nextZoom, zoomStep);
-  if (crossfade.progress !== null) {
-    crossfade.progress =
-      transitionS === 0
-        ? 1
-        : Math.min(crossfade.progress + deltaS / transitionS, 1);
-  }
-  const next = uniforms.uNextTexture.value;
-  if (crossfade.progress === 1 && next) {
-    showTexture(uniforms, next);
-    crossfade.zoom = crossfade.nextZoom;
-    crossfade.progress = null;
-  }
-  uniforms.uTransition.value = crossfade.progress ?? 0;
-  uniforms.uZoom.value = crossfade.zoom;
-  uniforms.uNextZoom.value = crossfade.nextZoom;
-}
-
-function useImageTextures(images: readonly HTMLImageElement[]) {
-  const gl = useThree((state) => state.gl);
-  const invalidate = useThree((state) => state.invalidate);
-  const texturesRef = useRef(new Map<HTMLImageElement, ImageTexture>());
-  const getTexture = useCallback((image: HTMLImageElement) => {
-    const cached = texturesRef.current.get(image);
-    if (cached) return cached;
-    const texture = new Texture(image);
-    texture.needsUpdate = true;
-    texturesRef.current.set(image, texture);
-    return texture;
-  }, []);
-  useEffect(() => {
-    for (const image of images) gl.initTexture(getTexture(image));
-    invalidate();
-  }, [gl, images, getTexture, invalidate]);
-  useEffect(() => {
-    const textures = texturesRef.current;
-    return () => {
-      for (const texture of textures.values()) texture.dispose();
-      textures.clear();
-    };
-  }, []);
-  return getTexture;
 }
 
 function useContextLossFallback(onContextLost: () => void) {
@@ -214,7 +105,9 @@ function useContextLossFallback(onContextLost: () => void) {
   useEffect(() => {
     const canvas = gl.domElement;
     let fallbackTimeout: ReturnType<typeof setTimeout> | undefined;
-    const handleLost = () => {
+    const updateFallbackTimeout = () => {
+      clearTimeout(fallbackTimeout);
+      if (document.hidden || !gl.getContext().isContextLost()) return;
       fallbackTimeout = setTimeout(
         () => handleContextNotRestored(),
         CONTEXT_RESTORE_GRACE_MS,
@@ -224,90 +117,101 @@ function useContextLossFallback(onContextLost: () => void) {
       clearTimeout(fallbackTimeout);
       invalidate();
     };
-    canvas.addEventListener("webglcontextlost", handleLost);
+    document.addEventListener("visibilitychange", updateFallbackTimeout);
+    canvas.addEventListener("webglcontextlost", updateFallbackTimeout);
     canvas.addEventListener("webglcontextrestored", handleRestored);
     return () => {
       clearTimeout(fallbackTimeout);
-      canvas.removeEventListener("webglcontextlost", handleLost);
+      document.removeEventListener("visibilitychange", updateFallbackTimeout);
+      canvas.removeEventListener("webglcontextlost", updateFallbackTimeout);
       canvas.removeEventListener("webglcontextrestored", handleRestored);
     };
   }, [gl, invalidate]);
 }
 
 interface NoisePlaneProps {
-  images: readonly HTMLImageElement[];
-  currentImage: HTMLImageElement;
+  currentSlide: LoadedSlide;
+  onSlideShown: (slide: LoadedSlide) => void;
   slideDurationMs: number;
   transitionDurationMs: number;
   isReducedMotion: boolean;
+  isPaused: boolean;
   tiltRef: RefObject<TiltPosition | null>;
 }
 
-interface NoiseSceneProps extends Omit<NoisePlaneProps, "currentImage"> {
-  currentImage: HTMLImageElement | undefined;
+interface NoiseSceneProps extends Omit<NoisePlaneProps, "currentSlide"> {
+  currentSlide: LoadedSlide | undefined;
+  isShown: boolean;
   onContextLost: () => void;
 }
 
 function NoisePlane({
-  images,
-  currentImage,
+  currentSlide,
+  onSlideShown,
   slideDurationMs,
   transitionDurationMs,
   isReducedMotion,
+  isPaused,
   tiltRef,
 }: NoisePlaneProps) {
-  const viewport = useThree((state) => state.viewport);
+  const clock = useThree((state) => state.clock);
   const invalidate = useThree((state) => state.invalidate);
-  const getTexture = useImageTextures(images);
   const initialUniforms = useMemo(() => createUniforms(), []);
   const materialRef = useRef<ShaderMaterial>(null);
-  const crossfadeRef = useRef<Crossfade>({
-    progress: null,
-    zoom: BASE_ZOOM,
-    nextZoom: BASE_ZOOM,
-  });
   const mouseTarget = useMemo(() => new Vector2(0.5, 0.5), []);
-  const imageChangedAtMsRef = useRef(0);
-  useLayoutEffect(() => {
-    imageChangedAtMsRef.current = performance.now();
-  }, [currentImage]);
   useEffect(() => {
+    clock.getDelta();
     invalidate();
-  }, [currentImage, isReducedMotion, invalidate]);
-  useFrame((state, deltaS) => {
+    if (isReducedMotion) return;
+    const interval = setInterval(() => {
+      const isFadedIn = materialRef.current?.uniforms.uFade?.value === 1;
+      if (isPaused && isFadedIn) clearInterval(interval);
+      else invalidate();
+    }, FRAME_INTERVAL_MS);
+    return () => clearInterval(interval);
+  }, [isReducedMotion, isPaused, clock, invalidate]);
+  useFrame(({ size, pointer }, deltaS) => {
     const material = materialRef.current;
     if (!material) return;
     const uniforms = material.uniforms as ShaderUniforms;
-    const crossfade = crossfadeRef.current;
-    const target = getTexture(currentImage);
-    if (uniforms.uNextTexture.value !== target) {
-      startCrossfade(uniforms, crossfade, target);
+    const stepS = Math.min(deltaS, MAX_FRAME_DELTA_S);
+    const texture = uniforms.uTexture.value;
+    const isCut = isReducedMotion || !texture;
+    const isLeaving =
+      !texture || (!isPaused && texture.image !== currentSlide.image);
+    const fadeStep = (deltaS * 1000) / (transitionDurationMs / 2);
+    uniforms.uFade.value = isCut
+      ? 1
+      : MathUtils.clamp(
+          uniforms.uFade.value + (isLeaving ? -fadeStep : fadeStep),
+          0,
+          1,
+        );
+    if (isLeaving && (isCut || uniforms.uFade.value === 0)) {
+      showSlide(uniforms, currentSlide);
+      onSlideShown(currentSlide);
     }
-    const sinceImageChangeS =
-      (performance.now() - imageChangedAtMsRef.current) / 1000;
-    advanceCrossfade({
-      uniforms,
-      crossfade,
-      deltaS: Math.min(deltaS, sinceImageChangeS),
-      transitionS: isReducedMotion ? 0 : transitionDurationMs / 1000,
-      zoomPerS: isReducedMotion ? 0 : ZOOM_TRAVEL / (slideDurationMs / 1000),
-    });
-    uniforms.uResolution.value.set(state.size.width, state.size.height);
+    uniforms.uScreenAspect.value = size.width / size.height;
     if (isReducedMotion) {
       uniforms.uMouse.value.set(0.5, 0.5);
       return;
     }
-    uniforms.uTime.value = state.clock.elapsedTime % 1000;
+    if (isPaused) return;
+    uniforms.uZoom.value = approachMaxZoom(
+      uniforms.uZoom.value,
+      (stepS * 1000 * ZOOM_TRAVEL) / slideDurationMs,
+    );
+    uniforms.uTime.value = (uniforms.uTime.value + stepS) % 10;
     const tilt = tiltRef.current;
     mouseTarget.set(
-      tilt ? tilt.x * 0.5 + 0.5 : state.pointer.x * 0.15 + 0.5,
-      tilt ? tilt.y * 0.5 + 0.5 : state.pointer.y * 0.15 + 0.5,
+      tilt ? tilt.x * 0.5 + 0.5 : pointer.x * 0.15 + 0.5,
+      tilt ? tilt.y * 0.5 + 0.5 : pointer.y * 0.15 + 0.5,
     );
-    uniforms.uMouse.value.lerp(mouseTarget, 1 - 0.95 ** (deltaS * 60));
+    uniforms.uMouse.value.lerp(mouseTarget, 1 - 0.95 ** (stepS * 60));
   });
   return (
-    <mesh scale={[viewport.width, viewport.height, 1]}>
-      <planeGeometry />
+    <mesh>
+      <planeGeometry args={[2, 2]} />
       <shaderMaterial
         ref={materialRef}
         vertexShader={VERTEX_SHADER}
@@ -319,23 +223,20 @@ function NoisePlane({
 }
 
 function SceneContents({
-  currentImage,
+  currentSlide,
   onContextLost,
   ...planeProps
-}: NoiseSceneProps) {
+}: Omit<NoiseSceneProps, "isShown">) {
   useContextLossFallback(onContextLost);
-  if (!currentImage) return null;
-  return <NoisePlane currentImage={currentImage} {...planeProps} />;
+  if (!currentSlide) return null;
+  return <NoisePlane currentSlide={currentSlide} {...planeProps} />;
 }
 
-export function NoiseScene(props: NoiseSceneProps) {
-  const isAnimated = props.currentImage !== undefined && !props.isReducedMotion;
+export function NoiseScene({ isShown, ...contentsProps }: NoiseSceneProps) {
   return (
     <Canvas
-      className={props.currentImage ? "animate-fade-in" : "opacity-0"}
-      orthographic
-      camera={{ zoom: 1, position: [0, 0, 1] }}
-      frameloop={isAnimated ? "always" : "demand"}
+      className={`transition-opacity duration-1000 ease-out motion-reduce:transition-none ${isShown ? "" : "opacity-0"}`}
+      frameloop="demand"
       gl={{
         antialias: false,
         depth: false,
@@ -345,7 +246,7 @@ export function NoiseScene(props: NoiseSceneProps) {
       }}
       dpr={1}
     >
-      <SceneContents {...props} />
+      <SceneContents {...contentsProps} />
     </Canvas>
   );
 }

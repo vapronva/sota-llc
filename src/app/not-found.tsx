@@ -1,21 +1,20 @@
-import type { Metadata } from "next";
+"use client";
+
 import Link from "next/link";
 
-export const metadata: Metadata = {
-  title: "Страница не найдена",
-};
+import { copy } from "~/data/copy";
+import { useLanguage } from "~/hooks/use-language";
 
 export default function NotFound() {
+  const text = copy[useLanguage()];
   return (
     <main className="grain-overlay bg-background p-safe-4 grid min-h-dvh place-items-center">
+      <title>{text.notFound}</title>
       <div className="grid w-full max-w-lg gap-4 text-center">
-        <h1 className="text-2xl text-white">Страница не найдена</h1>
+        <h1 className="text-2xl text-balance text-white">{text.notFound}</h1>
         <div>
-          <Link
-            href="/"
-            className="inline-block rounded-lg border border-white/30 bg-white/8 px-4 py-2.5 text-white hover:bg-white/15 focus-visible:bg-white/15"
-          >
-            На главную
+          <Link href="/" className="recovery-action">
+            {text.home}
           </Link>
         </div>
       </div>

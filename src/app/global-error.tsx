@@ -3,6 +3,8 @@
 import * as Sentry from "@sentry/nextjs";
 import { useEffect } from "react";
 
+import { copy } from "~/data/copy";
+import { useLanguage } from "~/hooks/use-language";
 import { jetBrainsMono } from "~/styles/font";
 import "~/styles/globals.css";
 
@@ -13,6 +15,8 @@ export default function GlobalError({
   error: unknown;
   retry: () => void;
 }) {
+  const language = useLanguage();
+  const text = copy[language];
   const digest =
     error &&
     typeof error === "object" &&
@@ -24,9 +28,9 @@ export default function GlobalError({
     Sentry.captureException(error);
   }, [error]);
   return (
-    <html lang="ru">
+    <html lang={language}>
       <head>
-        <title>Что-то пошло не так (sota.llc)</title>
+        <title>{`${text.error} (sota.llc)`}</title>
         <meta
           name="viewport"
           content="width=device-width, initial-scale=1, viewport-fit=cover"
@@ -36,20 +40,15 @@ export default function GlobalError({
       <body className={`${jetBrainsMono.variable} font-mono antialiased`}>
         <main className="p-safe-4 grid min-h-dvh place-items-center">
           <div className="grid w-full max-w-lg gap-4 text-center">
-            <h1 className="text-2xl text-white">Произошла ошибка)</h1>
-            <p className="text-white/80">
-              Мы уже получили отчёт об ошибке... Вроде...
-            </p>
+            <h1 className="text-2xl text-balance text-white">{text.error}</h1>
             {digest ? (
-              <p className="text-sm text-white/70">ID ошибки: {digest}</p>
+              <p className="text-sm text-white/70">
+                {text.errorId}: {digest}
+              </p>
             ) : null}
             <div>
-              <button
-                type="button"
-                onClick={() => retry()}
-                className="cursor-pointer rounded-lg border border-white/30 bg-white/8 px-4 py-2.5 text-white hover:bg-white/15 focus-visible:bg-white/15"
-              >
-                Попробовать снова
+              <button type="button" onClick={retry} className="recovery-action">
+                {text.retry}
               </button>
             </div>
           </div>

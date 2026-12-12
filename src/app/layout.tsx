@@ -1,13 +1,13 @@
 import type { Metadata, Viewport } from "next";
 import type { ReactNode } from "react";
 
+import { copy } from "~/data/copy";
 import { jetBrainsMono } from "~/styles/font";
 import "~/styles/globals.css";
 
 export const metadata: Metadata = {
   metadataBase: new URL("https://sota.llc"),
-  title: "SOTA",
-  description: "Мы SOTA… потому что мы SOTA.",
+  description: copy.en.tagline,
   icons: {
     icon: [{ url: "/favicon.ico" }],
     apple: [{ url: "/apple-icon.png", sizes: "180x180", type: "image/png" }],
@@ -16,7 +16,7 @@ export const metadata: Metadata = {
     url: "/",
     siteName: "SOTA",
     type: "website",
-    locale: "ru_RU",
+    locale: "en_US",
     images: [{ url: "/opengraph-image.png", width: 1200, height: 630 }],
   },
   twitter: {
@@ -37,7 +37,7 @@ export default function RootLayout({
   children: ReactNode;
 }>) {
   return (
-    <html lang="ru">
+    <html lang="en">
       <body className={`${jetBrainsMono.variable} font-mono antialiased`}>
         {children}
       </body>
