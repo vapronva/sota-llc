@@ -163,11 +163,7 @@ function NoisePlane({
     clock.getDelta();
     invalidate();
     if (isReducedMotion) return;
-    const interval = setInterval(() => {
-      const isFadedIn = materialRef.current?.uniforms.uFade?.value === 1;
-      if (isPaused && isFadedIn) clearInterval(interval);
-      else invalidate();
-    }, FRAME_INTERVAL_MS);
+    const interval = setInterval(() => invalidate(), FRAME_INTERVAL_MS);
     return () => clearInterval(interval);
   }, [isReducedMotion, isPaused, clock, invalidate]);
   useFrame(({ size, pointer }, deltaS) => {
@@ -196,7 +192,6 @@ function NoisePlane({
       uniforms.uMouse.value.set(0.5, 0.5);
       return;
     }
-    if (isPaused) return;
     uniforms.uZoom.value = approachMaxZoom(
       uniforms.uZoom.value,
       (stepS * 1000 * ZOOM_TRAVEL) / slideDurationMs,
