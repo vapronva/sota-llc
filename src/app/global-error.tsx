@@ -30,7 +30,7 @@ export default function GlobalError({
   return (
     <html lang={language}>
       <head>
-        <title>{`${text.error} (sota.llc)`}</title>
+        <title>{`${text.errorTitle} (sota.llc)`}</title>
         <meta
           name="viewport"
           content="width=device-width, initial-scale=1, viewport-fit=cover"
@@ -41,6 +41,7 @@ export default function GlobalError({
         <main className="p-safe-4 grid min-h-dvh place-items-center">
           <div className="grid w-full max-w-lg gap-4 text-center">
             <h1 className="text-2xl text-balance text-white">{text.error}</h1>
+            <p className="text-white/80">{text.errorReport}</p>
             {digest ? (
               <p className="text-sm text-white/70">
                 {text.errorId}: {digest}

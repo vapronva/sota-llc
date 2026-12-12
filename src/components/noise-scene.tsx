@@ -6,6 +6,7 @@ import {
   type RefObject,
   useEffect,
   useEffectEvent,
+  useLayoutEffect,
   useMemo,
   useRef,
 } from "react";
@@ -16,7 +17,6 @@ import type { TiltPosition } from "~/hooks/use-device-orientation";
 
 const CONTEXT_RESTORE_GRACE_MS = 5_000;
 const MAX_FRAME_DELTA_S = 0.1;
-const FRAME_INTERVAL_MS = 1000 / 30;
 
 const BASE_ZOOM = 1.04;
 const ZOOM_TRAVEL = 0.08;
@@ -54,7 +54,7 @@ const FRAGMENT_SHADER = `
       texture2D(uTexture, zoomedUv - aberration).b
     );
     color = pow(color * 0.3, vec3(1.2)) * smoothstep(0.0, 1.0, uFade);
-    color += (rand(vUv + uTime) - 0.5) * 0.16;
+    color += (rand(vUv * (uTime + 1.0)) - 0.5) * 0.16;
     vec2 vignetteUv = vUv * (1.0 - vUv);
     color *= pow(vignetteUv.x * vignetteUv.y * 15.0, 0.25);
     gl_FragColor = vec4(color, 1.0);
@@ -137,11 +137,13 @@ interface NoisePlaneProps {
   isReducedMotion: boolean;
   isPaused: boolean;
   tiltRef: RefObject<TiltPosition | null>;
+  creditRef: RefObject<HTMLAnchorElement | null>;
 }
 
 interface NoiseSceneProps extends Omit<NoisePlaneProps, "currentSlide"> {
   currentSlide: LoadedSlide | undefined;
   isShown: boolean;
+  isHidden: boolean;
   onContextLost: () => void;
 }
 
@@ -153,19 +155,17 @@ function NoisePlane({
   isReducedMotion,
   isPaused,
   tiltRef,
+  creditRef,
 }: NoisePlaneProps) {
   const clock = useThree((state) => state.clock);
   const invalidate = useThree((state) => state.invalidate);
   const initialUniforms = useMemo(() => createUniforms(), []);
   const materialRef = useRef<ShaderMaterial>(null);
   const mouseTarget = useMemo(() => new Vector2(0.5, 0.5), []);
-  useEffect(() => {
+  useLayoutEffect(() => {
     clock.getDelta();
     invalidate();
-    if (isReducedMotion) return;
-    const interval = setInterval(() => invalidate(), FRAME_INTERVAL_MS);
-    return () => clearInterval(interval);
-  }, [isReducedMotion, isPaused, clock, invalidate]);
+  }, [currentSlide, isReducedMotion, isPaused, clock, invalidate]);
   useFrame(({ size, pointer }, deltaS) => {
     const material = materialRef.current;
     if (!material) return;
@@ -183,6 +183,11 @@ function NoisePlane({
           0,
           1,
         );
+    if (creditRef.current) {
+      creditRef.current.style.opacity = String(
+        MathUtils.smoothstep(uniforms.uFade.value, 0, 1),
+      );
+    }
     if (isLeaving && (isCut || uniforms.uFade.value === 0)) {
       showSlide(uniforms, currentSlide);
       onSlideShown(currentSlide);
@@ -221,17 +226,24 @@ function SceneContents({
   currentSlide,
   onContextLost,
   ...planeProps
-}: Omit<NoiseSceneProps, "isShown">) {
+}: Omit<NoiseSceneProps, "isShown" | "isHidden">) {
   useContextLossFallback(onContextLost);
   if (!currentSlide) return null;
   return <NoisePlane currentSlide={currentSlide} {...planeProps} />;
 }
 
-export function NoiseScene({ isShown, ...contentsProps }: NoiseSceneProps) {
+export function NoiseScene({
+  isShown,
+  isHidden,
+  ...contentsProps
+}: NoiseSceneProps) {
+  const { currentSlide, isReducedMotion } = contentsProps;
+  const isAnimated =
+    currentSlide !== undefined && !isReducedMotion && !isHidden;
   return (
     <Canvas
       className={`transition-opacity duration-1000 ease-out motion-reduce:transition-none ${isShown ? "" : "opacity-0"}`}
-      frameloop="demand"
+      frameloop={isAnimated ? "always" : "demand"}
       gl={{
         antialias: false,
         depth: false,

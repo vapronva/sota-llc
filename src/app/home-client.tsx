@@ -246,6 +246,7 @@ export default function HomeClient({ currentYear }: { currentYear: number }) {
     () => false,
   );
   const webglSupport = useWebglSupport();
+  const creditRef = useRef<HTMLAnchorElement>(null);
   const [isCreditHovered, setIsCreditHovered] = useState(false);
   const [isCreditFocused, setIsCreditFocused] = useState(false);
   const isSceneEnabled =
@@ -255,11 +256,13 @@ export default function HomeClient({ currentYear }: { currentYear: number }) {
   const isFallback = webglSupport !== null && !isSceneEnabled;
   const tiltRef = useDeviceOrientation(shownSlide !== null && !isReducedMotion);
   const current = currentIndex === null ? undefined : images[currentIndex];
-  const isPaused = isCreditHovered || isCreditFocused || isHidden;
+  const currentSlide = current?.kind === "loaded" ? current.slide : undefined;
+  const isCreditHeld = isCreditHovered || isCreditFocused;
   const canAdvance =
     shownSlide !== null &&
     !isReducedMotion &&
-    !isPaused &&
+    !isCreditHeld &&
+    !isHidden &&
     currentIndex !== null &&
     findNextLoadedIndex(images, currentIndex) !== null;
   useSlideLoading({
@@ -280,26 +283,28 @@ export default function HomeClient({ currentYear }: { currentYear: number }) {
   return (
     <main>
       <div aria-hidden="true" className="fixed inset-0">
-        {isFallback ? <div className="grain-overlay absolute inset-0" /> : null}
+        {isFallback ? (
+          <div className="grain-overlay animate-fade-in absolute inset-0" />
+        ) : null}
         {isSceneEnabled ? (
           <Sentry.ErrorBoundary onError={() => dispatch({ kind: "webglLost" })}>
             <NoiseScene
-              currentSlide={
-                current?.kind === "loaded" ? current.slide : undefined
-              }
+              currentSlide={currentSlide}
               isShown={shownSlide !== null}
+              isHidden={isHidden}
               onSlideShown={(slide) => dispatch({ kind: "slideShown", slide })}
               slideDurationMs={SLIDE_DURATION_MS}
               transitionDurationMs={TRANSITION_DURATION_MS}
               isReducedMotion={isReducedMotion}
-              isPaused={isPaused}
+              isPaused={isCreditHeld}
               tiltRef={tiltRef}
+              creditRef={creditRef}
               onContextLost={() => dispatch({ kind: "webglLost" })}
             />
           </Sentry.ErrorBoundary>
         ) : null}
       </div>
-      <div className="p-safe-4 md:p-safe-6 lg:p-safe-8 pointer-events-none relative flex min-h-dvh flex-col justify-between gap-6">
+      <div className="p-safe-4 md:p-safe-6 lg:p-safe-8 animate-fade-in pointer-events-none relative flex min-h-dvh flex-col justify-between gap-6">
         <div className="space-y-2">
           <h1
             translate="no"
@@ -320,12 +325,13 @@ export default function HomeClient({ currentYear }: { currentYear: number }) {
             ))}
           </p>
         </div>
-        <footer className="flex min-h-17 flex-col items-start gap-1 text-xs text-white/75 md:min-h-0 md:flex-row md:items-end md:justify-between md:gap-6">
+        <footer className="flex min-h-17 flex-col items-start gap-1 text-xs text-white/50 md:min-h-0 md:flex-row md:items-end md:justify-between md:gap-6">
           <span translate="no" className="shrink-0">
-            sota.llc <span className="text-white/60">/</span> {currentYear}
+            sota.llc / {currentYear}
           </span>
           {shownSlide ? (
             <a
+              ref={creditRef}
               href={shownSlide.creditLink}
               target="_blank"
               rel="noopener noreferrer"
@@ -340,7 +346,7 @@ export default function HomeClient({ currentYear }: { currentYear: number }) {
                 )
               }
               onBlur={() => setIsCreditFocused(false)}
-              className="pointer-events-auto -mb-[8px] inline-flex min-h-14 items-center py-3 text-balance underline decoration-white/50 underline-offset-3 hover:text-white focus-visible:text-white active:text-white md:-mb-3 md:min-h-11 md:items-end md:text-right"
+              className="animate-fade-in pointer-events-auto -mb-[8px] inline-flex min-h-14 transform-gpu items-center py-3 text-balance backface-hidden hover:text-white/80 focus-visible:text-white/80 active:text-white/80 md:-mb-3 md:min-h-11 md:items-end md:text-right"
             >
               {shownSlide.credit[language]}
             </a>
